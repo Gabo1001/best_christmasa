@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Secret Santa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Cui îi faci cadou de Crăciun?</h1>
+  <p>Introdu ID-ul tău personal, primit de la organizatori, și afli cine îți este persoana norocoasă. Ține secretul!</p>
+
+  <form id="f" autocomplete="off">
+    <label for="n">ID-ul tău</label>
+    <input id="n" class="idin" placeholder="XXXXX-XXXXX" maxlength="11" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" required>
+    <button type="submit" id="btn">Află cui faci cadou</button>
+    <div class="err" id="err" role="alert"></div>
+  </form>
+
+  <section id="res" hidden>
+    <div class="tag">
+      <small>Faci cadou lui</small>
+      <div class="name" id="rname"></div>
+    </div>
+    <div class="note">
+      <h3>Wishlist</h3>
+      <p id="rwish"></p>
+    </div>
+    <div class="note no">
+      <h3>Nu vrea sub nicio formă</h3>
+      <p id="rno"></p>
+    </div>
+    <button class="alt" id="hide" type="button">Ascunde rezultatul</button>
+  </section>
+</main>
+<script src="data.js"></script>
+<script src="script.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+// text simplu + linkuri clicabile (construit cu DOM, fără innerHTML)
+function fill(el, text) {
+  el.textContent = '';
+  if (!text) { el.className = 'empty'; el.textContent = 'Nu a scris nimic.'; return; }
+  el.className = '';
+  const re = /https?:\/\/[^\s<>"]+/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    let url = m[0], tail = '';
+    const t = url.match(/[.,;:!?)\]}>'"]+$/);
+    if (t) { tail = t[0]; url = url.slice(0, -tail.length); }
+    el.append(text.slice(last, m.index));
+    try {
+      const a = document.createElement('a');
+      a.href = new URL(url).href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = url;
+      a.textContent = new URL(url).hostname.replace(/^www\./, '') + ' ↗';
+      el.append(a);
+    } catch (e) { el.append(url); }
+    el.append(tail);
+    last = m.index + m[0].length;
+  }
+  el.append(text.slice(last));
+}
+
+// formatare automată XXXXX-XXXXX
+$('n').addEventListener('input', () => {
+  const v = normId($('n').value).slice(0, 10);
+  $('n').value = v.length > 5 ? v.slice(0, 5) + '-' + v.slice(5) : v;
+});
+
+let fails = 0, lockUntil = 0;
+$('f').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('err').textContent = ''; $('res').hidden = true;
+  if (Date.now() < lockUntil) {
+    $('err').textContent = 'Prea multe încercări. Mai așteaptă ' + Math.ceil((lockUntil - Date.now()) / 1000) + ' secunde.';
+    return;
+  }
+  const id = normId($('n').value);
+  if (id.length !== 10) { $('err').textContent = 'ID-ul are 10 caractere (ex: K7M2Q-9XPD4).'; return; }
+  if (!window.XMAS_DATA) { $('err').textContent = 'Tragerea nu a fost făcută încă. Revino mai târziu.'; return; }
+  $('btn').disabled = true; $('btn').textContent = 'Se verifică…';
+  try {
+    const d = await openEntry(id, window.XMAS_DATA);
+    if (!d) {
+      if (++fails >= 5) { fails = 0; lockUntil = Date.now() + 30000; $('err').textContent = 'Prea multe încercări greșite. Încearcă peste 30 de secunde.'; }
+      else $('err').textContent = 'ID invalid. Verifică-l și încearcă din nou.';
+      return;
+    }
+    fails = 0;
+    $('rname').textContent = d.name;
+    fill($('rwish'), d.wish);
+    fill($('rno'), d.nowish);
+    $('res').hidden = false;
+  } catch (x) {
+    $('err').textContent = 'Nu am putut verifica ID-ul. Încearcă din nou.';
+  } finally {
+    $('btn').disabled = false; $('btn').textContent = 'Află cui faci cadou';
+  }
+});
+$('hide').addEventListener('click', () => { $('res').hidden = true; $('n').value = ''; window.scrollTo(0, 0); });
+</script>
+</body>
+</html>

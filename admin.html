@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin – Secret Santa</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="login">
+  <h1>Admin</h1>
+  <form id="lf" autocomplete="off">
+    <label for="pw">Parolă</label>
+    <input id="pw" type="password" required>
+    <button type="submit">Intră</button>
+    <div class="err" id="lerr" role="alert"></div>
+  </form>
+</main>
+
+<main id="app" class="wide" hidden>
+  <h1>Admin</h1>
+
+  <h2>1. Răspunsurile din formular</h2>
+  <p>Încarcă fișierul .xlsx exportat din Google Forms. Dacă o persoană apare de două ori, se păstrează ultimul răspuns. Datele rămân doar în acest browser.</p>
+  <input type="file" id="file" accept=".xlsx,.xls,.csv">
+  <div class="err" id="ferr" role="alert"></div>
+  <div class="ok" id="fok"></div>
+  <div class="wrap"><table id="prev"></table></div>
+
+  <h2>2. Restricții</h2>
+  <p>O linie = <b>A &gt; B</b> înseamnă că A nu poate face cadou lui B (ex: i-a dat deja anul trecut). Mai multe ținte: <b>A &gt; B, C</b>.</p>
+  <textarea id="restr" spellcheck="false" style="min-height:6rem"></textarea>
+
+  <button id="go">Generează</button>
+  <button id="clear" class="alt" type="button">Șterge tot</button>
+  <div class="err" id="err" role="alert"></div>
+
+  <section id="out" hidden>
+    <h2>3. Tragerea (SECRET, nu o publica)</h2>
+    <p>Rândurile sunt în ordinea lanțului: fiecare face cadou celui de pe rândul următor, iar ultimul celui de pe primul rând. Trimite fiecăruia doar ID-ul lui.</p>
+    <div class="wrap"><table id="priv"></table></div>
+    <button id="cp" type="button">Copiază ID-urile</button>
+
+    <h2>4. Fișierul data.js</h2>
+    <p>Descarcă-l și înlocuiește <b>data.js</b> din repo-ul GitHub. Conține doar date criptate, iar fără ID nu se poate citi nimic din el. <b>După un nou Reroll, ID-urile vechi nu mai funcționează.</b></p>
+    <button id="dl">Descarcă data.js</button>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="script.js"></script>
+<script>
+const PASS_HASH = 'a517813ac57fe7cc651a88decf9a7db7abc98089335ca24cfc075cc3afbb322b';
+async function sha(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('xmas-admin|'+t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}
+function unlock(){document.getElementById('login').hidden=true;document.getElementById('app').hidden=false;}
+if(sessionStorage.getItem('xmas_ok')==='1')unlock();
+document.getElementById('lf').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(await sha(document.getElementById('pw').value)===PASS_HASH){sessionStorage.setItem('xmas_ok','1');unlock();}
+  else document.getElementById('lerr').textContent='Parolă greșită.';
+});
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'xmas_admin_v2';
+const DEFAULT_RESTR = 'Gabriela Bîtca > Frunza Daniel\nDany > Gabriela Bîtca\nCotorobai Vasile > Dany';
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
+const save = o => localStorage.setItem(KEY, JSON.stringify({ ...load(), ...o }));
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+const plain = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// ---------- citire xlsx ----------
+function cleanText(s) {
+  s = String(s == null ? '' : s).replace(/[\u200b\u200c\u200d\ufeff]/g, '').replace(/\r\n?/g, '\n').trim();
+  return /^[\s\-–—.•*_~]*$/.test(s) ? '' : s;
+}
+function cleanName(s) {
+  s = cleanText(s).replace(/\s+/g, ' ');
+  if (s && s === s.toLowerCase()) s = s.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  return s;
+}
+function parseSheet(buf) {
+  const wb = XLSX.read(buf, { type: 'array' });
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false });
+  const hdr = (rows[0] || []).map(plain);
+  const col = k => hdr.findIndex(h => h.includes(k));
+  const iName = col('nume si prenume'), iWish = col('wishlist'), iNo = col('not want'), iPast = col('editiile trecute');
+  const miss = [['Nume și prenume', iName], ['Wishlist', iWish], ['Not want-list', iNo]].filter(x => x[1] < 0).map(x => x[0]);
+  if (miss.length) throw new Error('Nu găsesc coloanele: ' + miss.join(', '));
+  const map = new Map(), dups = [];
+  for (const r of rows.slice(1)) {
+    const name = cleanName(r[iName]);
+    if (!name) continue;
+    const k = norm(name);
+    if (map.has(k)) dups.push(name);
+    map.set(k, { name, wish: cleanText(r[iWish]), nowish: cleanText(r[iNo]), past: iPast < 0 ? '' : cleanText(r[iPast]) });
+  }
+  return { people: [...map.values()], dups };
+}
+
+function renderPrev(people) {
+  const t = $('prev'); t.textContent = '';
+  if (!people || !people.length) return;
+  const cut = (s, n) => s.length > n ? s.slice(0, n) + '…' : (s || '—');
+  const hr = el('tr'); ['#', 'Nume', 'Wishlist', 'Nu vrea', 'Ediții trecute'].forEach(h => hr.append(el('th', h)));
+  t.append(hr);
+  people.forEach((p, i) => {
+    const tr = el('tr');
+    tr.append(el('td', i + 1), el('td', p.name), el('td', cut(p.wish.replace(/\s+/g, ' '), 70), 'sm'),
+      el('td', cut(p.nowish.replace(/\s+/g, ' '), 50), 'sm'), el('td', cut(p.past.replace(/\s+/g, ' '), 60), 'sm'));
+    t.append(tr);
+  });
+}
+
+$('file').addEventListener('change', async () => {
+  $('ferr').textContent = ''; $('fok').textContent = '';
+  const f = $('file').files[0]; if (!f) return;
+  try {
+    if (typeof XLSX === 'undefined') throw new Error('Biblioteca xlsx nu s-a încărcat (verifică internetul).');
+    const { people, dups } = parseSheet(await f.arrayBuffer());
+    save({ participants: people });
+    renderPrev(people);
+    $('fok').textContent = people.length + ' participanți încărcați.' +
+      (dups.length ? '\nApar de mai multe ori (s-a păstrat ultimul răspuns): ' + [...new Set(dups)].join(', ') : '');
+  } catch (e) { $('ferr').textContent = 'Eroare la citire: ' + e.message; }
+});
+
+// ---------- restricții ----------
+function parseRestr(text, people) {
+  const idx = new Map(people.map((p, i) => [norm(p.name), i]));
+  const find = n => { const i = idx.get(norm(n)); if (i === undefined) throw new Error('Restricție: nu găsesc pe „' + n.trim() + '” în listă.'); return i; };
+  const forb = new Set();
+  for (const line of text.split('\n').map(s => s.trim()).filter(Boolean)) {
+    const m = line.match(/^(.+?)\s*-?>\s*(.+)$/);
+    if (!m) throw new Error('Restricție neînțeleasă: „' + line + '” (folosește: A > B).');
+    const a = find(m[1]);
+    m[2].split(',').forEach(x => { if (x.trim()) forb.add(a + '>' + find(x)); });
+  }
+  return forb;
+}
+
+// ---------- afișare tragere ----------
+function renderOut(rows) {
+  const t = $('priv'); t.textContent = '';
+  const hr = el('tr'); ['#', 'Persoana', 'ID', 'Face cadou lui'].forEach(h => hr.append(el('th', h)));
+  t.append(hr);
+  rows.forEach((r, i) => {
+    const tr = el('tr');
+    tr.append(el('td', i + 1), el('td', r.name), el('td', r.id, 'mono'), el('td', r.toName));
+    t.append(tr);
+  });
+  $('out').hidden = false;
+  $('go').textContent = 'Reroll';
+}
+
+// ---------- generare / reroll ----------
+$('go').addEventListener('click', async () => {
+  $('err').textContent = '';
+  const s = load(), people = s.participants || [];
+  if (people.length < 3) { $('err').textContent = 'Încarcă mai întâi fișierul cu răspunsuri (minim 3 persoane).'; return; }
+  let forb;
+  try { forb = parseRestr($('restr').value, people); } catch (e) { $('err').textContent = e.message; return; }
+  save({ restr: $('restr').value });
+  if (s.rows && !confirm('Reroll: se schimbă ordinea cadourilor ȘI toate ID-urile. Trebuie să înlocuiești data.js și să trimiți din nou ID-urile. Continui?')) return;
+
+  $('go').disabled = true; $('go').textContent = 'Se generează…';
+  try {
+    const order = drawCycle(people.length, forb);
+    if (!order) throw new Error('Restricțiile fac tragerea imposibilă. Șterge câteva și încearcă din nou.');
+    const ids = new Set(); while (ids.size < people.length) ids.add(genId());
+    const idList = [...ids];
+    const rows = [], items = [];
+    order.forEach((pi, k) => {
+      const me = people[pi], to = people[order[(k + 1) % order.length]];
+      rows.push({ name: me.name, id: idList[k], toName: to.name });
+      // fiecare ID deschide doar datele persoanei căreia îi faci cadou: nume, wishlist, not-wishlist
+      items.push({ id: idList[k], payload: { name: to.name, wish: to.wish, nowish: to.nowish } });
+    });
+    const data = await buildData(items);
+    const dataJs = '// generat automat\nwindow.XMAS_DATA = ' + JSON.stringify(data) + ';\n';
+    save({ rows, dataJs });
+    renderOut(rows);
+  } catch (e) {
+    $('err').textContent = e.message;
+    $('go').textContent = load().rows ? 'Reroll' : 'Generează';
+  } finally { $('go').disabled = false; }
+});
+
+$('cp').addEventListener('click', async () => {
+  const txt = (load().rows || []).map(r => r.name + ': ' + r.id).join('\n');
+  try { await navigator.clipboard.writeText(txt); $('cp').textContent = 'Copiat ✓'; setTimeout(() => $('cp').textContent = 'Copiază ID-urile', 1500); }
+  catch (e) { prompt('Copiază de aici:', txt); }
+});
+
+$('dl').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([load().dataJs || ''], { type: 'text/javascript' }));
+  a.download = 'data.js'; a.click();
+});
+
+$('clear').addEventListener('click', () => {
+  if (!confirm('Ștergi participanții și tragerea salvate din acest browser?')) return;
+  localStorage.removeItem(KEY);
+  $('restr').value = DEFAULT_RESTR; $('prev').textContent = ''; $('out').hidden = true;
+  $('fok').textContent = ''; $('go').textContent = 'Generează';
+});
+
+// la deschidere: refă tot ce era salvat
+(function restore() {
+  const s = load();
+  $('restr').value = s.restr != null ? s.restr : DEFAULT_RESTR;
+  if (s.participants) { renderPrev(s.participants); $('fok').textContent = s.participants.length + ' participanți salvați.'; }
+  if (s.rows && s.dataJs) renderOut(s.rows);
+})();
+</script>
+</body>
+</html>
