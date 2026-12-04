@@ -30,7 +30,7 @@
   <div class="wrap"><table id="prev"></table></div>
 
   <h2>2. Restricții</h2>
-  <p>O linie = <b>A &gt; B</b> înseamnă că A nu poate face cadou lui B (ex: i-a dat deja anul trecut). Mai multe ținte: <b>A &gt; B, C</b>.</p>
+  <p>O linie = <b>A &gt; B</b> înseamnă că A nu poate face cadou lui B (ex: i-a dat deja anul trecut). Mai multe ținte: <b>A &gt; B, C</b>. O linie <b>A = B</b> înseamnă că A face cadou <u>doar</u> lui B (impus).</p>
   <textarea id="restr" spellcheck="false" style="min-height:6rem"></textarea>
 
   <button id="go">Generează</button>
@@ -65,7 +65,7 @@ document.getElementById('lf').addEventListener('submit',async e=>{
 <script>
 const $ = id => document.getElementById(id);
 const KEY = 'xmas_admin_v2';
-const DEFAULT_RESTR = 'Gabriela Bîtca > Frunza Daniel\nDany > Gabriela Bîtca\nCotorobai Vasile > Dany';
+const DEFAULT_RESTR = 'Gabriela Bîtca > Frunza Daniel\nDany > Gabriela Bîtca\nCotorobai Vasile > Dany\nGherciu Gabriel = Daniela Cebotari\nAdriana Gurin = Dany';
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
 const save = o => localStorage.setItem(KEY, JSON.stringify({ ...load(), ...o }));
 function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
@@ -131,8 +131,18 @@ $('file').addEventListener('change', async () => {
 function parseRestr(text, people) {
   const idx = new Map(people.map((p, i) => [norm(p.name), i]));
   const find = n => { const i = idx.get(norm(n)); if (i === undefined) throw new Error('Restricție: nu găsesc pe „' + n.trim() + '” în listă.'); return i; };
-  const forb = new Set();
+  const forb = new Set(), forced = new Map();
   for (const line of text.split('\n').map(s => s.trim()).filter(Boolean)) {
+    const fm = line.match(/^([^>=]+?)\s*=>?\s*([^>=]+)$/);
+    if (fm) {
+      const a = find(fm[1]), b = find(fm[2]);
+      if (a === b) throw new Error('Restricție: „' + line + '” — nu poate da lui însuși.');
+      if (forced.has(a)) throw new Error('Restricție: „' + fm[1].trim() + '” are două ținte impuse.');
+      if ([...forced.values()].includes(b)) throw new Error('Restricție: „' + fm[2].trim() + '” e impus de două ori ca țintă.');
+      forced.set(a, b);
+      for (let k = 0; k < people.length; k++) if (k !== b) forb.add(a + '>' + k);
+      continue;
+    }
     const m = line.match(/^(.+?)\s*-?>\s*(.+)$/);
     if (!m) throw new Error('Restricție neînțeleasă: „' + line + '” (folosește: A > B).');
     const a = find(m[1]);
